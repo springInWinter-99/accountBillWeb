@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>个人账单管理系统</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>💰 个人账单管理系统</h1>
+            <p class="subtitle">支持支付宝、微信账单图片识别</p>
+        </header>
+
+        <div class="stats-bar">
+            <div class="stat-item">
+                <span class="stat-label">总账单数</span>
+                <span class="stat-value" id="totalCount">0</span>
+            </div>
+            <div class="stat-item">
+                <span class="stat-label">总金额</span>
+                <span class="stat-value" id="totalAmount">¥0.00</span>
+            </div>
+            <div class="stat-item">
+                <span class="stat-label">支付宝</span>
+                <span class="stat-value" id="alipayCount">0</span>
+            </div>
+            <div class="stat-item">
+                <span class="stat-label">微信</span>
+                <span class="stat-value" id="wechatCount">0</span>
+            </div>
+        </div>
+
+        <div class="upload-section">
+            <div class="upload-area" id="uploadArea">
+                <input type="file" id="fileInput" multiple accept="image/*" style="display: none;">
+                <div class="upload-icon">📸</div>
+                <p class="upload-text">点击或拖拽图片到此处上传</p>
+                <p class="upload-hint">支持多张图片，自动识别支付宝、微信账单</p>
+            </div>
+            <div id="fileList" class="file-list"></div>
+        </div>
+
+        <div class="bills-section">
+            <div class="section-header">
+                <h2>账单列表</h2>
+                <button class="btn-refresh" onclick="loadBills()">🔄 刷新</button>
+            </div>
+            <div id="billsList" class="bills-list">
+                <div class="loading">加载中...</div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
