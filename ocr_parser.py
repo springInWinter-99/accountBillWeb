@@ -71,29 +71,52 @@ def parse_alipay_bill(text, image_path):
     amount = 0.0
     date = ''
     
-    # 提取商户名 - 通常在"收款方"、"商户"等关键词附近
+    # 提取商户名 - 优化匹配模式，更准确地识别商户信息
     merchant_patterns = [
-        r'收款方[：:]\s*([^\n]+)',
-        r'商户[：:]\s*([^\n]+)',
-        r'商家[：:]\s*([^\n]+)',
-        r'([^\n]{2,20})\s*收款',
+        r'收款方[：:]\s*([^\n\r]{2,30}?)(?:\n|$|收款|支付|金额)',
+        r'商户[：:]\s*([^\n\r]{2,30}?)(?:\n|$|收款|支付|金额)',
+        r'商家[：:]\s*([^\n\r]{2,30}?)(?:\n|$|收款|支付|金额)',
+        r'([^\n\r]{2,30}?)\s*收款',
+        r'向\s*([^\n\r]{2,30}?)\s*付款',
+        r'付款给\s*([^\n\r]{2,30}?)(?:\n|$|收款|支付|金额)',
+        # 查找独立行中的商户名（通常较短且不含数字）
+        r'^([^\n\r]{2,25}?)$',
     ]
     
+    lines = text.split('\n')
     for pattern in merchant_patterns:
-        match = re.search(pattern, text)
+        match = re.search(pattern, text, re.MULTILINE)
         if match:
-            merchant_name = match.group(1).strip()
-            # 清理常见后缀
-            merchant_name = re.sub(r'[收款方商户商家：:]+', '', merchant_name).strip()
-            if len(merchant_name) > 1:
+            candidate = match.group(1).strip()
+            # 清理常见后缀和符号
+            candidate = re.sub(r'[收款方商户商家：:付款给]+', '', candidate).strip()
+            # 过滤掉明显不是商户名的内容（包含太多数字、特殊符号等）
+            if (len(candidate) >= 2 and len(candidate) <= 30 and 
+                not re.search(r'^\d+[\.\d]*$', candidate) and  # 不是纯数字
+                not re.search(r'[￥¥]\s*\d', candidate) and   # 不包含金额
+                candidate not in ['支付宝', 'Alipay', '微信', 'WeChat', '支付', '收款']):
+                merchant_name = candidate
                 break
     
-    # 提取金额 - 查找金额模式
+    # 如果还没找到，尝试从文本行中查找（排除包含金额、日期的行）
+    if not merchant_name:
+        for line in lines:
+            line = line.strip()
+            if (2 <= len(line) <= 30 and 
+                not re.search(r'[￥¥]\d', line) and  # 不包含金额
+                not re.search(r'\d{4}[-/年]', line) and  # 不包含日期
+                not re.search(r'^\d+[\.\d]*$', line) and  # 不是纯数字
+                line not in ['支付宝', 'Alipay', '微信', 'WeChat', '支付', '收款', '成功', '失败']):
+                merchant_name = line
+                break
+    
+    # 提取金额 - 优化金额提取逻辑，优先提取支付金额
     amount_patterns = [
-        r'[￥¥]\s*(\d+\.?\d*)',
-        r'(\d+\.?\d*)\s*元',
-        r'金额[：:]\s*[￥¥]?\s*(\d+\.?\d*)',
-        r'支付[：:]\s*[￥¥]?\s*(\d+\.?\d*)',
+        r'支付[：:]\s*[￥¥]?\s*(\d+\.?\d*)',  # 支付金额优先
+        r'金额[：:]\s*[￥¥]?\s*(\d+\.?\d*)',  # 金额
+        r'[￥¥]\s*(\d+\.?\d*)',  # 带货币符号的金额
+        r'(\d+\.?\d*)\s*元',  # 带"元"的金额
+        r'实付[：:]\s*[￥¥]?\s*(\d+\.?\d*)',  # 实付金额
     ]
     
     amounts = []
@@ -108,14 +131,17 @@ def parse_alipay_bill(text, image_path):
                 pass
     
     if amounts:
-        # 取最大的金额（通常是实际支付金额）
-        amount = max(amounts)
+        # 如果有多个金额，优先选择较大的（通常是实际支付金额）
+        # 但如果只有一个，直接使用
+        amount = max(amounts) if len(amounts) > 1 else amounts[0]
     
-    # 提取日期
+    # 提取日期 - 优化日期提取，保留完整日期时间信息
     date_patterns = [
-        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s*\d{1,2}[:：]\d{2}[:：]?\d{0,2})',
-        r'(\d{4}\.\d{1,2}\.\d{1,2}\s*\d{1,2}[:：]\d{2})',
-        r'(\d{1,2}[-/月]\d{1,2}[-/日]\s*\d{1,2}[:：]\d{2})',
+        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s+\d{1,2}[:：]\d{2}[:：]?\d{0,2})',  # 完整日期时间
+        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?)',  # 仅日期
+        r'(\d{4}\.\d{1,2}\.\d{1,2}\s+\d{1,2}[:：]\d{2})',  # 点分隔日期
+        r'支付时间[：:]\s*(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s*\d{1,2}[:：]\d{2})',  # 支付时间
+        r'交易时间[：:]\s*(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s*\d{1,2}[:：]\d{2})',  # 交易时间
     ]
     
     for pattern in date_patterns:
@@ -141,28 +167,46 @@ def parse_wechat_bill(text, image_path):
     amount = 0.0
     date = ''
     
-    # 提取商户名
+    # 提取商户名 - 优化微信账单商户名提取
     merchant_patterns = [
-        r'收款方[：:]\s*([^\n]+)',
-        r'商户[：:]\s*([^\n]+)',
-        r'([^\n]{2,20})\s*收款',
-        r'向\s*([^\n]{2,20})\s*付款',
+        r'收款方[：:]\s*([^\n\r]{2,30}?)(?:\n|$|收款|支付|金额)',
+        r'商户[：:]\s*([^\n\r]{2,30}?)(?:\n|$|收款|支付|金额)',
+        r'([^\n\r]{2,30}?)\s*收款',
+        r'向\s*([^\n\r]{2,30}?)\s*付款',
+        r'付款给\s*([^\n\r]{2,30}?)(?:\n|$|收款|支付|金额)',
     ]
     
+    lines = text.split('\n')
     for pattern in merchant_patterns:
-        match = re.search(pattern, text)
+        match = re.search(pattern, text, re.MULTILINE)
         if match:
-            merchant_name = match.group(1).strip()
-            merchant_name = re.sub(r'[收款方商户：:]+', '', merchant_name).strip()
-            if len(merchant_name) > 1:
+            candidate = match.group(1).strip()
+            candidate = re.sub(r'[收款方商户：:付款给]+', '', candidate).strip()
+            if (len(candidate) >= 2 and len(candidate) <= 30 and 
+                not re.search(r'^\d+[\.\d]*$', candidate) and
+                not re.search(r'[￥¥]\s*\d', candidate) and
+                candidate not in ['微信', 'WeChat', '支付', '收款']):
+                merchant_name = candidate
                 break
     
-    # 提取金额
+    # 如果还没找到，尝试从文本行中查找
+    if not merchant_name:
+        for line in lines:
+            line = line.strip()
+            if (2 <= len(line) <= 30 and 
+                not re.search(r'[￥¥]\d', line) and
+                not re.search(r'\d{4}[-/年]', line) and
+                not re.search(r'^\d+[\.\d]*$', line) and
+                line not in ['微信', 'WeChat', '支付', '收款', '成功', '失败']):
+                merchant_name = line
+                break
+    
+    # 提取金额 - 优化金额提取
     amount_patterns = [
-        r'[￥¥]\s*(\d+\.?\d*)',
-        r'(\d+\.?\d*)\s*元',
-        r'金额[：:]\s*[￥¥]?\s*(\d+\.?\d*)',
-        r'支付[：:]\s*[￥¥]?\s*(\d+\.?\d*)',
+        r'支付[：:]\s*[￥¥]?\s*(\d+\.?\d*)',  # 支付金额优先
+        r'金额[：:]\s*[￥¥]?\s*(\d+\.?\d*)',  # 金额
+        r'[￥¥]\s*(\d+\.?\d*)',  # 带货币符号的金额
+        r'(\d+\.?\d*)\s*元',  # 带"元"的金额
     ]
     
     amounts = []
@@ -177,12 +221,15 @@ def parse_wechat_bill(text, image_path):
                 pass
     
     if amounts:
-        amount = max(amounts)
+        amount = max(amounts) if len(amounts) > 1 else amounts[0]
     
-    # 提取日期
+    # 提取日期 - 优化日期提取
     date_patterns = [
-        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s*\d{1,2}[:：]\d{2}[:：]?\d{0,2})',
-        r'(\d{4}\.\d{1,2}\.\d{1,2}\s*\d{1,2}[:：]\d{2})',
+        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s+\d{1,2}[:：]\d{2}[:：]?\d{0,2})',  # 完整日期时间
+        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?)',  # 仅日期
+        r'(\d{4}\.\d{1,2}\.\d{1,2}\s+\d{1,2}[:：]\d{2})',  # 点分隔日期
+        r'支付时间[：:]\s*(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s*\d{1,2}[:：]\d{2})',  # 支付时间
+        r'交易时间[：:]\s*(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s*\d{1,2}[:：]\d{2})',  # 交易时间
     ]
     
     for pattern in date_patterns:
@@ -211,14 +258,21 @@ def parse_generic_bill(text, image_path):
     lines = text.split('\n')
     for line in lines:
         line = line.strip()
-        if 2 <= len(line) <= 20 and not re.search(r'\d+\.?\d*', line):
+        # 更严格的商户名判断：不包含金额、日期、特殊符号
+        if (2 <= len(line) <= 30 and 
+            not re.search(r'[￥¥]\d', line) and  # 不包含金额
+            not re.search(r'\d{4}[-/年]', line) and  # 不包含日期
+            not re.search(r'^\d+[\.\d]*$', line) and  # 不是纯数字
+            not re.search(r'[：:]\s*[￥¥]?\d', line)):  # 不包含"：金额"模式
             merchant_name = line
             break
     
     # 提取金额
     amount_patterns = [
-        r'[￥¥]\s*(\d+\.?\d*)',
-        r'(\d+\.?\d*)\s*元',
+        r'支付[：:]\s*[￥¥]?\s*(\d+\.?\d*)',  # 支付金额
+        r'金额[：:]\s*[￥¥]?\s*(\d+\.?\d*)',  # 金额
+        r'[￥¥]\s*(\d+\.?\d*)',  # 带货币符号的金额
+        r'(\d+\.?\d*)\s*元',  # 带"元"的金额
     ]
     
     amounts = []
@@ -233,12 +287,13 @@ def parse_generic_bill(text, image_path):
                 pass
     
     if amounts:
-        amount = max(amounts)
+        amount = max(amounts) if len(amounts) > 1 else amounts[0]
     
     # 提取日期
     date_patterns = [
-        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?)',
-        r'(\d{4}\.\d{1,2}\.\d{1,2})',
+        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s+\d{1,2}[:：]\d{2}[:：]?\d{0,2})',  # 完整日期时间
+        r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?)',  # 仅日期
+        r'(\d{4}\.\d{1,2}\.\d{1,2})',  # 点分隔日期
     ]
     
     for pattern in date_patterns:
@@ -258,18 +313,41 @@ def parse_generic_bill(text, image_path):
     }
 
 def normalize_date(date_str):
-    """标准化日期格式"""
+    """标准化日期格式，保留日期和时间信息"""
     if not date_str:
         return ''
     
     # 替换中文日期单位
     date_str = date_str.replace('年', '-').replace('月', '-').replace('日', '').replace('/', '-')
     
-    # 提取日期部分（去掉时间）
+    # 提取日期和时间
+    # 格式：YYYY-MM-DD HH:MM:SS 或 YYYY-MM-DD HH:MM
+    datetime_match = re.search(r'(\d{4}-\d{1,2}-\d{1,2})\s+(\d{1,2}[:：]\d{2}[:：]?\d{0,2})', date_str)
+    if datetime_match:
+        date_part = datetime_match.group(1)
+        time_part = datetime_match.group(2).replace('：', ':')
+        
+        # 补齐日期部分
+        date_parts = date_part.split('-')
+        date_parts[1] = date_parts[1].zfill(2)
+        date_parts[2] = date_parts[2].zfill(2)
+        normalized_date = '-'.join(date_parts)
+        
+        # 补齐时间部分
+        time_parts = time_part.split(':')
+        if len(time_parts) >= 2:
+            time_parts[0] = time_parts[0].zfill(2)
+            time_parts[1] = time_parts[1].zfill(2)
+            if len(time_parts) == 2:
+                time_parts.append('00')  # 如果没有秒，添加00
+            normalized_time = ':'.join(time_parts[:3])  # 只保留时:分:秒
+            return f"{normalized_date} {normalized_time}"
+        return normalized_date
+    
+    # 仅日期格式
     date_match = re.search(r'(\d{4}-\d{1,2}-\d{1,2})', date_str)
     if date_match:
         date_parts = date_match.group(1).split('-')
-        # 补齐月份和日期
         date_parts[1] = date_parts[1].zfill(2)
         date_parts[2] = date_parts[2].zfill(2)
         return '-'.join(date_parts)
